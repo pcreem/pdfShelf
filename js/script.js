@@ -1,7 +1,9 @@
-import * as pdfjsLib from 'https://unpkg.com/pdfjs-dist@4.7.76/build/pdf.min.mjs';
-pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://unpkg.com/pdfjs-dist@4.7.76/build/pdf.worker.min.js';
+console.log('script loaded');
+import * as pdfjsLib from '../lib/pdf.mjs';
+pdfjsLib.GlobalWorkerOptions.workerSrc = './lib/pdf.worker.mjs';
 
 const pdfUpload = document.getElementById('pdfUpload');
+const uploadBtn = document.getElementById('uploadBtn');
 const previewContainer = document.getElementById('previewContainer');
 const pdfViewer = document.getElementById('pdfViewer');
 const pdfSlides = document.getElementById('pdfSlides');
@@ -11,11 +13,17 @@ const closeViewerBtn = document.getElementById('closeViewer');
 const loading = document.getElementById('loading');
 let currentPDF = null;
 let swiperInstance = null;
+let selectedFiles = [];
 
-// 上傳 PDF 並生成預覽
-pdfUpload.addEventListener('change', async (event) => {
-  const files = event.target.files;
-  if (files.length === 0) {
+// 檔案選擇，只記錄 selectedFiles
+pdfUpload.addEventListener('change', (event) => {
+  selectedFiles = Array.from(event.target.files);
+});
+
+// 按鈕觸發預覽
+uploadBtn.addEventListener('click', async () => {
+  console.log('uploadBtn clicked');
+  if (selectedFiles.length === 0) {
     alert('未選擇任何檔案');
     return;
   }
@@ -23,7 +31,7 @@ pdfUpload.addEventListener('change', async (event) => {
   previewContainer.innerHTML = '';
   loading.classList.remove('hidden');
 
-  for (let file of files) {
+  for (let file of selectedFiles) {
     if (!file.type.match('application/pdf')) {
       alert(`${file.name} 不是 PDF 文件！`);
       continue;

@@ -12,6 +12,7 @@
   <!-- 上傳區域 -->
   <div class="upload-section">
     <input type="file" id="pdfUpload" accept=".pdf" multiple aria-label="上傳 PDF 文件">
+    <button id="uploadBtn" aria-label="開始上傳">上傳</button>
     <p>請上傳小於 10MB 的 PDF 文件</p>
   </div>
   <!-- 載入指示器 -->
@@ -32,7 +33,7 @@
     </div>
   </div>
   <!-- 引入 pdf.js 和 Swiper.js -->
-  <script type="module" src="https://unpkg.com/pdfjs-dist@4.7.76/build/pdf.min.mjs"></script>
+  <script type="module" src="lib/pdf.mjs"></script>
   <script src="https://cdn.jsdelivr.net/npm/swiper@12.0.0/swiper-bundle.min.js"></script>
   <script type="module" src="js/script.js"></script>
 </body>
