@@ -1,26 +1,37 @@
+/* -------------------------------------------------
+   PDF Preview & Flipbook – simplified logic with robust cleanup
+   ------------------------------------------------- */
 console.log('script loaded');
+
 import * as pdfjsLib from '../lib/pdf.mjs';
-pdfjsLib.GlobalWorkerOptions.workerSrc = './lib/pdf.worker.mjs';
+pdfjsLib.GlobalWorkerOptions.workerSrc = '../lib/pdf.worker.mjs';
 
 const pdfUpload = document.getElementById('pdfUpload');
 const uploadBtn = document.getElementById('uploadBtn');
 const previewContainer = document.getElementById('previewContainer');
 const pdfViewer = document.getElementById('pdfViewer');
-const pdfSlides = document.getElementById('pdfSlides');
 const prevPageBtn = document.getElementById('prevPage');
 const nextPageBtn = document.getElementById('nextPage');
 const closeViewerBtn = document.getElementById('closeViewer');
 const loading = document.getElementById('loading');
-let currentPDF = null;
-let swiperInstance = null;
-let selectedFiles = [];
 
-// 檔案選擇，只記錄 selectedFiles
-pdfUpload.addEventListener('change', (event) => {
-  selectedFiles = Array.from(event.target.files);
+let currentPDF = null;          // PDF.js document object
+let selectedFiles = [];         // Files chosen by the user
+let currentPage = 1;            // Current page number
+let totalPages = 0;             // Total pages in current PDF
+let turnInstance = null;        // Turn.js instance
+let flipbook = document.getElementById('flipbook'); // Will be recreated as needed
+
+/* -------------------------------------------------
+   File selection
+   ------------------------------------------------- */
+pdfUpload.addEventListener('change', e => {
+  selectedFiles = Array.from(e.target.files);
 });
 
-// 按鈕觸發預覽
+/* -------------------------------------------------
+   Upload button – generate preview thumbnails
+   ------------------------------------------------- */
 uploadBtn.addEventListener('click', async () => {
   console.log('uploadBtn clicked');
   if (selectedFiles.length === 0) {
@@ -31,13 +42,13 @@ uploadBtn.addEventListener('click', async () => {
   previewContainer.innerHTML = '';
   loading.classList.remove('hidden');
 
-  for (let file of selectedFiles) {
+  for (const file of selectedFiles) {
     if (!file.type.match('application/pdf')) {
       alert(`${file.name} 不是 PDF 文件！`);
       continue;
     }
     if (file.size > 10 * 1024 * 1024) {
-      alert(`${file.name} 檔案過大，建議小於 10MB`);
+      alert(`${file.name} 檔案過大，建議小於 10 MB`);
       continue;
     }
 
@@ -50,118 +61,148 @@ uploadBtn.addEventListener('click', async () => {
       }
       const page = await pdf.getPage(1);
       const canvas = document.createElement('canvas');
-      const context = canvas.getContext('2d');
+      const ctx = canvas.getContext('2d');
       const viewport = page.getViewport({ scale: 0.3 });
       canvas.width = viewport.width;
       canvas.height = viewport.height;
-      await page.render({ canvasContext: context, viewport }).promise;
+      await page.render({ canvasContext: ctx, viewport }).promise;
 
       const previewDiv = document.createElement('div');
       previewDiv.className = 'preview-item';
-      previewDiv.tabIndex = 0; // Make focusable
+      previewDiv.tabIndex = 0; // focusable
       previewDiv.appendChild(canvas);
       const title = document.createElement('p');
       title.textContent = file.name;
       previewDiv.appendChild(title);
+
+      // Click / Enter opens the PDF in the flipbook
       previewDiv.addEventListener('click', () => loadFullPDF(file));
-      previewDiv.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          loadFullPDF(file);
-        }
+      previewDiv.addEventListener('keydown', e => {
+        if (e.key === 'Enter' || e.key === ' ') loadFullPDF(file);
       });
+
       previewContainer.appendChild(previewDiv);
-    } catch (error) {
-      console.error(`無法載入 ${file.name}:`, error);
+    } catch (err) {
+      console.error(`無法載入 ${file.name}:`, err);
       alert(`無法載入 ${file.name}`);
     } finally {
       URL.revokeObjectURL(url);
     }
   }
+
   loading.classList.add('hidden');
 });
 
-// 載入完整 PDF 並啟用 Swiper 翻頁
+/* -------------------------------------------------
+   Load a PDF into the flipbook view
+   ------------------------------------------------- */
 async function loadFullPDF(file) {
   loading.classList.remove('hidden');
   pdfViewer.classList.remove('hidden');
-  pdfSlides.innerHTML = '';
+
+  // Recreate flipbook container to ensure clean state
+  const oldFlipbook = document.getElementById('flipbook');
+  const newFlipbook = document.createElement('div');
+  newFlipbook.id = 'flipbook';
+  newFlipbook.className = 'flipbook-container';
+  oldFlipbook.parentNode.replaceChild(newFlipbook, oldFlipbook);
+  flipbook = newFlipbook; // Update reference
+
+  // Clean up previous Turn.js instance
+  if (turnInstance) {
+    $(flipbook).removeData('turn');
+    $(flipbook).off('turning turned start');
+    turnInstance = null;
+  }
+
   const url = URL.createObjectURL(file);
 
+  // PDF.js CMap configuration (using CDN)
+  const cMapUrl = 'https://unpkg.com/pdfjs-dist@latest/cmaps/';
+  const cMapPacked = true;
+
   try {
-    currentPDF = await pdfjsLib.getDocument(url).promise;
+    currentPDF = await pdfjsLib.getDocument({
+      url,
+      cMapUrl,
+      cMapPacked
+    }).promise;
     if (currentPDF.numPages === 0) {
       alert(`${file.name} 沒有可顯示的頁面`);
       throw new Error('Empty PDF');
     }
-    const totalPages = currentPDF.numPages;
+    totalPages = currentPDF.numPages;
+    currentPage = 1;
 
-    // Create placeholder slides
+    // Always single-page for mobile, double-page for desktop
+    const isDesktop = window.innerWidth >= 600;
+    const displayMode = isDesktop ? 'double' : 'single';
+    const flipbookWidth = isDesktop ? 900 : 450;
+
+    // Render all pages as canvases for Turn.js
+    const pageDivs = [];
     for (let i = 1; i <= totalPages; i++) {
-      const slide = document.createElement('div');
-      slide.className = 'swiper-slide';
-      slide.dataset.page = i;
-      pdfSlides.appendChild(slide);
+      const pageDiv = document.createElement('div');
+      pageDiv.className = 'page';
+      pageDiv.dataset.page = i;
+      pageDiv.style.width = displayMode === 'single' ? '100%' : '50%';
+      pageDiv.style.height = '100%';
+      pageDiv.style.position = 'relative';
+      pageDiv.style.overflow = 'hidden';
+      pageDivs.push(pageDiv);
+      flipbook.appendChild(pageDiv);
     }
 
-    // Initialize Swiper
-    const isMobile = window.innerWidth < 600;
-    swiperInstance = new Swiper('.pdf-swiper', {
-      effect: isMobile ? 'slide' : 'coverflow',
-      grabCursor: true,
-      centeredSlides: true,
-      slidesPerView: 1,
-      coverflowEffect: {
-        rotate: 30,
-        stretch: 0,
-        depth: 100,
-        modifier: 1,
-        slideShadows: false,
-      },
-      navigation: {
-        nextEl: '.swiper-button-next',
-        prevEl: '.swiper-button-prev',
-      },
-      keyboard: { enabled: true },
-      speed: 600,
-      lazy: { loadPrevNext: true, loadPrevNextAmount: 1 },
-      on: {
-        slideChange: async (swiper) => {
-          const activeSlide = swiper.slides[swiper.activeIndex];
-          if (!activeSlide.querySelector('canvas')) {
-            const pageNum = parseInt(activeSlide.dataset.page);
-            const page = await currentPDF.getPage(pageNum);
-            const canvas = document.createElement('canvas');
-            const context = canvas.getContext('2d');
-            const scale = window.innerWidth < 600 ? 0.8 : 1.0;
-            const viewport = page.getViewport({ scale });
-            canvas.width = viewport.width;
-            canvas.height = viewport.height;
-            await page.render({ canvasContext: context, viewport }).promise;
-            activeSlide.appendChild(canvas);
-          }
-          prevPageBtn.disabled = swiper.isBeginning;
-          nextPageBtn.disabled = swiper.isEnd;
-        },
-      },
+    // Render canvases into each page
+    for (let i = 1; i <= totalPages; i++) {
+      const pageDiv = pageDivs[i - 1];
+      await renderPage(i, pageDiv);
+    }
+
+    // Initialize Turn.js with explicit page start
+    turnInstance = $(flipbook).turn({
+      width: flipbookWidth,
+      height: 600,
+      autoCenter: true,
+      display: displayMode,
+      acceleration: true,
+      gradients: true,
+      pages: totalPages, // Explicitly set page count
+      when: {
+        turned: function(event, page) {
+          currentPage = page;
+        }
+      }
     });
 
-    // Render the first page
-    const firstSlide = swiperInstance.slides[0];
-    const page = await currentPDF.getPage(1);
-    const canvas = document.createElement('canvas');
-    const context = canvas.getContext('2d');
-    const scale = window.innerWidth < 600 ? 0.8 : 1.0;
-    const viewport = page.getViewport({ scale });
-    canvas.width = viewport.width;
-    canvas.height = viewport.height;
-    await page.render({ canvasContext: context, viewport }).promise;
-    firstSlide.appendChild(canvas);
+    // Ensure Turn.js starts on page 1
+    $(flipbook).turn('page', 1);
 
-    // Button controls
-    prevPageBtn.onclick = () => swiperInstance.slidePrev();
-    nextPageBtn.onclick = () => swiperInstance.slideNext();
-  } catch (error) {
-    console.error('載入 PDF 失敗:', error);
+    // Controls
+    prevPageBtn.onclick = () => $(flipbook).turn('previous');
+    nextPageBtn.onclick = () => $(flipbook).turn('next');
+    closeViewerBtn.onclick = () => {
+      pdfViewer.classList.add('hidden');
+      // Clean up by replacing flipbook container
+      const oldFlipbook = document.getElementById('flipbook');
+      const newFlipbook = document.createElement('div');
+      newFlipbook.id = 'flipbook';
+      newFlipbook.className = 'flipbook-container';
+      oldFlipbook.parentNode.replaceChild(newFlipbook, oldFlipbook);
+      flipbook = newFlipbook;
+      $(flipbook).removeData('turn');
+      $(flipbook).off('turning turned start');
+      turnInstance = null;
+      currentPDF = null;
+    };
+
+    // Swipe for mobile
+    if (!isDesktop) {
+      flipbook.addEventListener('touchstart', handleTouchStart, { passive: true });
+      flipbook.addEventListener('touchend', handleTouchEnd, { passive: true });
+    }
+  } catch (err) {
+    console.error('載入 PDF 失敗:', err);
     alert('無法載入 PDF');
     pdfViewer.classList.add('hidden');
   } finally {
@@ -170,13 +211,32 @@ async function loadFullPDF(file) {
   }
 }
 
-// 關閉瀏覽器
-closeViewerBtn.addEventListener('click', () => {
-  pdfViewer.classList.add('hidden');
-  pdfSlides.innerHTML = '';
-  currentPDF = null;
-  if (swiperInstance) {
-    swiperInstance.destroy(true, true);
-    swiperInstance = null;
-  }
-});
+/* -------------------------------------------------
+   Render a single PDF page into a DIV
+   ------------------------------------------------- */
+async function renderPage(pageNum, container) {
+  if (!currentPDF) return;
+  const page = await currentPDF.getPage(pageNum);
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  const scale = 1.5;
+  const viewport = page.getViewport({ scale });
+  canvas.width = viewport.width;
+  canvas.height = viewport.height;
+  await page.render({ canvasContext: ctx, viewport }).promise;
+  container.innerHTML = '';
+  container.appendChild(canvas);
+}
+
+/* -------------------------------------------------
+   Touch swipe for mobile
+   ------------------------------------------------- */
+let touchStartX = 0;
+function handleTouchStart(e) {
+  touchStartX = e.touches[0].clientX;
+}
+function handleTouchEnd(e) {
+  const dx = e.changedTouches[0].clientX - touchStartX;
+  if (dx > 50) $(flipbook).turn('previous');
+  else if (dx < -50) $(flipbook).turn('next');
+}
