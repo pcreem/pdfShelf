@@ -1,5 +1,5 @@
 /* -------------------------------------------------
-   PDF Preview & Flipbook – simplified logic with robust cleanup
+   PDF Preview & Flipbook – fixed for subsequent PDF loading
    ------------------------------------------------- */
 console.log('script loaded');
 
@@ -175,15 +175,19 @@ async function loadFullPDF(file) {
       }
     });
 
-    // Ensure Turn.js starts on page 1
+    // Force start on page 1
     $(flipbook).turn('page', 1);
 
     // Controls
-    prevPageBtn.onclick = () => $(flipbook).turn('previous');
-    nextPageBtn.onclick = () => $(flipbook).turn('next');
+    prevPageBtn.onclick = () => {
+      if (currentPage > 1) $(flipbook).turn('previous');
+    };
+    nextPageBtn.onclick = () => {
+      if (currentPage < totalPages) $(flipbook).turn('next');
+    };
     closeViewerBtn.onclick = () => {
       pdfViewer.classList.add('hidden');
-      // Clean up by replacing flipbook container
+      // Recreate flipbook container for clean state
       const oldFlipbook = document.getElementById('flipbook');
       const newFlipbook = document.createElement('div');
       newFlipbook.id = 'flipbook';
@@ -209,23 +213,27 @@ async function loadFullPDF(file) {
     URL.revokeObjectURL(url);
     loading.classList.add('hidden');
   }
-}
+};
 
 /* -------------------------------------------------
    Render a single PDF page into a DIV
    ------------------------------------------------- */
 async function renderPage(pageNum, container) {
   if (!currentPDF) return;
-  const page = await currentPDF.getPage(pageNum);
-  const canvas = document.createElement('canvas');
-  const ctx = canvas.getContext('2d');
-  const scale = 1.5;
-  const viewport = page.getViewport({ scale });
-  canvas.width = viewport.width;
-  canvas.height = viewport.height;
-  await page.render({ canvasContext: ctx, viewport }).promise;
-  container.innerHTML = '';
-  container.appendChild(canvas);
+  try {
+    const page = await currentPDF.getPage(pageNum);
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    const scale = 1.5;
+    const viewport = page.getViewport({ scale });
+    canvas.width = viewport.width;
+    canvas.height = viewport.height;
+    await page.render({ canvasContext: ctx, viewport }).promise;
+    container.innerHTML = '';
+    container.appendChild(canvas);
+  } catch (err) {
+    console.error(`渲染頁面 ${pageNum} 失敗:`, err);
+  }
 }
 
 /* -------------------------------------------------
@@ -237,6 +245,6 @@ function handleTouchStart(e) {
 }
 function handleTouchEnd(e) {
   const dx = e.changedTouches[0].clientX - touchStartX;
-  if (dx > 50) $(flipbook).turn('previous');
-  else if (dx < -50) $(flipbook).turn('next');
+  if (dx > 50 && currentPage > 1) $(flipbook).turn('previous');
+  else if (dx < -50 && currentPage < totalPages) $(flipbook).turn('next');
 }
